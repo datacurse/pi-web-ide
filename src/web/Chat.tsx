@@ -1,7 +1,9 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +34,10 @@ import {
   type WorkDisplay,
 } from "./prefs.js";
 import { AutoGoalNotice, isAutoGoalText } from "./AutoGoalNotice.js";
+import {
+  BackgroundShellNotice,
+  backgroundShellPayload,
+} from "./BackgroundShellNotice.js";
 import { createRawRows, type RawRow } from "./rawTurns.js";
 import { ASK_MODES, type AskMode, type UserMode } from "./prefs.js";
 import {
@@ -69,6 +75,10 @@ import {
 import { formatDuration } from "./format.js";
 import { PiMark } from "./piMark.js";
 import { PastedTexts } from "./PastedTexts.js";
+import { RetainedViewVisible } from "./RetainedView.js";
+import { useDictation } from "./useDictation.js";
+import { DictationButton } from "./DictationButton.js";
+import { DictationComparison } from "./DictationComparison.js";
 import {
   addPastedText,
   isLargePaste,
@@ -186,6 +196,16 @@ const HistoryRow = memo(function HistoryRow({
   const supervisorText = row.blocks
     .flatMap((block) => (block.kind === "text" ? [block.text] : []))
     .join("\n\n");
+  const shellPayload =
+    row.role === "other" ? backgroundShellPayload(supervisorText) : undefined;
+  if (shellPayload !== undefined)
+    return (
+      <div className="chat-gutter my-3">
+        <div className="chat-measure">
+          <BackgroundShellNotice payload={shellPayload} />
+        </div>
+      </div>
+    );
   if (row.role === "other" && isAutoGoalText(supervisorText))
     return (
       <div className="chat-gutter my-3">
@@ -509,21 +529,42 @@ export function Chat({
     [imageWorkspaces],
   );
 
+  /*
+   * Every composer mutation goes through these two, which keep the persisted
+   * draft in step with the state. Writing from an effect instead would race
+   * the restore above: on a tab switch the effect would run with the new
+   * session's key and the previous session's text, and copy one onto the
+   * other.
+   */
+  const changeText = (value: string) => {
+    if (!draftKey) return;
+    draftVersion.current++;
+    setText(value);
+    writeDraftText(draftKey, value);
+    // Typing is a new question, so a dismissed picker gets another chance:
+    // Escape hides the list for the text it was showing, not forever.
+    setDismissed(false);
+  };
+
+  const changeVisibleText = (value: string) =>
+    changeText(joinPastedText(value, pasted.attachments));
+
+  const committedText = useRef(pasted.text);
+  useLayoutEffect(() => {
+    committedText.current = pasted.text;
+  }, [pasted.text]);
+  const appendSpeech = (draft: string, speech: string) =>
+    speech ? draft + (draft && !/\s$/.test(draft) ? " " : "") + speech : draft;
+  const chatVisible = useContext(RetainedViewVisible);
+  const dictation = useDictation(draftKey, chatVisible, (transcript) => {
+    changeVisibleText(appendSpeech(committedText.current, transcript));
+  });
+  const dictating = dictation.phase !== "idle";
+
   if (!snapshot) {
     return (
       <main className="flex flex-1 items-center justify-center text-ui text-neutral-500">
-        {/*
-				  Opening a session spawns a pi child and reads the whole
-				  transcript, which on a big session or a Pi is seconds. Showing the
-				  old session's messages while that happens made a click look like
-				  it did nothing, so the pane blanks immediately and says what it is
-				  waiting for.
-
-				  The label fades in rather than appearing at once: a cached session
-				  opens in tens of milliseconds, and a spinner that flashes for one
-				  frame is worse than no spinner. CSS, not a timer, because this is
-				  presentation and a state update per open is not.
-				*/}
+        {/* Blank on switch; a cached session opens too fast for a spinner. */}
         {opening ? (
           <span className="opening-label">Opening session…</span>
         ) : (
@@ -533,30 +574,12 @@ export function Chat({
     );
   }
 
-  /*
-   * Every composer mutation goes through these two, which keep the persisted
-   * draft in step with the state. Writing from an effect instead would race
-   * the restore above: on a tab switch the effect would run with the new
-   * session's key and the previous session's text, and copy one onto the
-   * other.
-   */
-  const changeText = (value: string) => {
-    draftVersion.current++;
-    setText(value);
-    writeDraftText(snapshot.id, value);
-    // Typing is a new question, so a dismissed picker gets another chance:
-    // Escape hides the list for the text it was showing, not forever.
-    setDismissed(false);
-  };
-
   /**
    * Take a row. The whole composer is the command being completed, so the
    * option replaces all of it — and accepting always leaves a trailing
    * space, which is what turns `/fast` into the state that offers `on`,
    * `off`, `status`.
    */
-  const changeVisibleText = (value: string) =>
-    changeText(joinPastedText(value, pasted.attachments));
   const accept = (option: CommandOption) => {
     changeVisibleText(option.insert);
     composer.current?.focus();
@@ -592,7 +615,7 @@ export function Chat({
     try {
       const paths = await Promise.all(others.map((f) => uploadFile(f)));
       if (paths.length > 0) {
-        const current = composer.current?.value ?? pasted.text;
+        const current = committedText.current;
         const sep = current && !current.endsWith("\n") ? "\n" : "";
         changeVisibleText(current + sep + paths.join("\n"));
       }
@@ -616,7 +639,7 @@ export function Chat({
   const submit = async () => {
     const t = text.trim();
     // Keep the draft until accepted; repeated submits must not send it twice.
-    if (sending.current || (!t && images.length === 0)) return;
+    if (dictating || sending.current || (!t && images.length === 0)) return;
     sending.current = true;
     const version = draftVersion.current;
     try {
@@ -738,7 +761,7 @@ export function Chat({
                 onClose={closeContext}
               />
             )}
-            {pickerOpen && (
+            {pickerOpen && !dictating && (
               <CommandPicker
                 options={options}
                 selected={selected}
@@ -800,7 +823,8 @@ export function Chat({
               <textarea
                 data-custom="composer"
                 ref={composer}
-                value={pasted.text}
+                value={appendSpeech(pasted.text, dictation.preview)}
+                readOnly={dictating}
                 onChange={(e) => changeVisibleText(e.target.value)}
                 /*
                  * Ctrl+V never reaches onKeyDown as an intercept point worth using:
@@ -812,6 +836,7 @@ export function Chat({
                  * Small text pastes keep the browser's normal insertion behavior.
                  */
                 onPaste={(e) => {
+                  if (dictating) return;
                   const files = Array.from(e.clipboardData.files);
                   if (files.length > 0) {
                     e.preventDefault();
@@ -838,6 +863,7 @@ export function Chat({
                   void addFiles(files);
                 }}
                 onKeyDown={(e) => {
+                  if (dictating) return;
                   /*
                    * The picker owns these keys while it is open, and only then:
                    * Enter takes the highlighted command instead of sending the
@@ -898,6 +924,42 @@ export function Chat({
                 // second inset panel inside it was two edges for one field.
                 className="chat-prose field-sizing-content max-h-60 w-full resize-none bg-transparent outline-none placeholder:text-neutral-600"
               />
+
+              {(dictation.phase !== "idle" || dictation.error) && (
+                <div
+                  role="status"
+                  className={
+                    dictation.error
+                      ? "mt-2 text-meta text-red-400"
+                      : "mt-2 text-meta text-neutral-400"
+                  }
+                >
+                  {dictation.error ??
+                    (dictation.phase === "starting"
+                      ? "Opening microphone…"
+                      : dictation.phase === "recording"
+                        ? dictation.mode === "compare"
+                          ? "Recording a comparison… click Stop to run it"
+                          : "Recording… click Stop to edit and send"
+                        : dictation.mode === "compare"
+                          ? "Comparing 100, 400 and 700 ms on the same recording…"
+                          : "Finishing dictation locally…")}
+                </div>
+              )}
+              {dictation.comparison && (
+                <DictationComparison
+                  variants={dictation.comparison}
+                  onClose={dictation.clearComparison}
+                  addToDraft={(report) => {
+                    const current = committedText.current;
+                    changeVisibleText(
+                      current ? `${current}\n\n${report}` : report,
+                    );
+                    dictation.clearComparison();
+                    composer.current?.focus();
+                  }}
+                />
+              )}
 
               {/* Attach, context and the model on the left, send on the right. */}
               <div className="mt-4 flex items-center justify-between gap-2">
@@ -1004,9 +1066,12 @@ export function Chat({
                       ))}
                     </ContextMenu>
                   )}
+                  <DictationButton {...dictation} />
                   <IconButton
                     onClick={submit}
-                    disabled={!text.trim() && images.length === 0}
+                    disabled={
+                      dictating || (!text.trim() && images.length === 0)
+                    }
                     label="Send"
                     title="Send (Enter)"
                     variant="bare"
@@ -1016,7 +1081,7 @@ export function Chat({
                     <PaperPlaneTilt
                       size={24}
                       className={
-                        !text.trim() && images.length === 0
+                        dictating || (!text.trim() && images.length === 0)
                           ? undefined
                           : "text-neutral-100"
                       }
@@ -1058,7 +1123,7 @@ export function Chat({
                   ? null
                   : "Attached, but too large to keep if the page reloads.",
               );
-              const current = composer.current?.value ?? pasted.text;
+              const current = committedText.current;
               changeVisibleText(
                 `${current}${current && !current.endsWith("\n") ? "\n" : ""}[Image ${index < 0 ? next.length : index + 1}] ${reference}`,
               );

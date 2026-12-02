@@ -76,6 +76,29 @@ started sessions; trusted project SoL-Pi settings can override the reducer.
   file uploads, slash-command picker, thinking
   level, context meter, KaTeX math, answers to `ask`/`confirm`/`select`
   questions, desktop notification when a run finishes.
+- **Dictation**: click the microphone by Send, speak, then click Stop.
+  The local `speech-to-text` service streams provisional words into the
+  same composer with streaming GigaAM v4. Stop flushes the same stream,
+  including the final word. If the stream is interrupted, Piwi keeps the
+  words already recognized. The composer becomes editable again without
+  replacing typed text or sending automatically.
+  Requires HTTPS (or localhost), microphone permission and the separate
+  `speech-to-text` service running on the Piwi host at `127.0.0.1:8765`.
+  No OpenAI login or PCC is needed. Live dictation has no timer and continues
+  during speech pauses and when switching between open chats. Stop it in the
+  chat where it was started; closing the chat or page ends the capture.
+  If the browser asks for permission, allow it to start recording.
+  Right-click the microphone and choose **Compare pause thresholds** (or
+  Shift-click) to record one sample for a 100/400/700 ms GigaAM v4 comparison.
+  This separate test mode has a 60-second recording limit and does not
+  change normal dictation settings.
+
+  On the machine with the existing GigaAM environment and model cache:
+
+  ```bash
+  cd ~/code/speech-to-text
+  HF_HUB_OFFLINE=1 .venv/bin/python app.py serve
+  ```
 - **Files**: explorer, CodeMirror editor, conflict-safe saves (409 when the
   file changed on disk), deletes go to the Trash.
 - **Git**: source control view, diffs with per-hunk keep/revert, and one

@@ -25,6 +25,7 @@ import { packagesRoutes } from "./routes/packages.js";
 import { terminalsRoutes } from "./routes/terminals.js";
 
 import { providerAuthRoutes } from "./routes/providerAuth.js";
+import { dictationRoutes } from "./routes/dictation.js";
 export function createApp(deps: Deps) {
   const app = new Hono<Env>();
 
@@ -70,6 +71,7 @@ export function createApp(deps: Deps) {
   const api = app
     .route("/api", systemRoutes(deps))
     .route("/api", providerAuthRoutes())
+    .route("/api", dictationRoutes())
     .route("/api", sessionsRoutes(deps))
     .route("/api", filesRoutes(deps))
     .route("/api", gitRoutes(deps))

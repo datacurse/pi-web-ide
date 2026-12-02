@@ -1,4 +1,13 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
+
+export const RetainedViewVisible = createContext(true);
 
 // An inactive chat must not receive the selected chat's props or callbacks.
 const FrozenView = memo(
@@ -26,6 +35,7 @@ export function RetainedView({
   preloadDelay?: number;
 }) {
   const [visited, setVisited] = useState(active);
+  const parentVisible = useContext(RetainedViewVisible);
   useEffect(() => {
     if (visited || preloadDelay === undefined) return;
     const timer = setTimeout(() => setVisited(true), preloadDelay);
@@ -39,7 +49,13 @@ export function RetainedView({
       aria-hidden={!visible}
       className={`absolute inset-0 flex min-h-0 min-w-0 flex-col ${visible ? "" : "invisible pointer-events-none"}`}
     >
-      {freeze ? <FrozenView active={active}>{children}</FrozenView> : children}
+      <RetainedViewVisible.Provider value={visible && parentVisible}>
+        {freeze ? (
+          <FrozenView active={active}>{children}</FrozenView>
+        ) : (
+          children
+        )}
+      </RetainedViewVisible.Provider>
     </div>
   );
 }

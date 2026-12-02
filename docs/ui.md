@@ -204,6 +204,8 @@ theme` (editor swatch, `Match app theme` or the theme's name, and a `Match app t
 - Auto-goal supervision renders as a compact English status disclosure with a semantic
   icon, confidence or continuation count when supplied, and the original output collapsed
   underneath. No bordered notification box or generic speaker label; supervision stays enabled.
+- PCC background shell completions render as a compact status disclosure, with
+  literal command and output text inside. They are never chat Markdown.
 - Recorded activity persists server-side. Snapshot refreshes must preserve newer live
   telemetry received while the request was in flight.
 - History is virtualized; expanding work must not mount the whole transcript.

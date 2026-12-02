@@ -10,7 +10,7 @@ export function isShellRun(tool: PiTool): boolean {
   return tool.name.split(".").at(-1) === "bash";
 }
 
-function ShellText({
+export function ShellText({
   text,
   command = false,
   tail = false,
